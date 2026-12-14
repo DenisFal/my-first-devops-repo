@@ -1,0 +1,85 @@
+name: Full Stack Application Deployment Test
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  COMPOSE_PROJECT_NAME: myapp
+
+jobs:
+  deploy-and-test:
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create .env file from secrets
+        run: |
+          cat > .env << EOF
+          DB_HOST=${{ secrets.DB_HOST }}
+          DB_PORT=${{ secrets.DB_PORT }}
+          DB_NAME=${{ secrets.DB_NAME }}
+          DB_USER=${{ secrets.DB_USER }}
+          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+          APP_PORT=${{ secrets.APP_PORT }}
+          APP_SECRET=${{ secrets.APP_SECRET }}
+          API_KEY=${{ secrets.API_KEY }}
+          COMPOSE_PROJECT_NAME=${{ env.COMPOSE_PROJECT_NAME }}
+          EOF
+          echo "✓ .env file created"
+
+      - name: Deploy with Docker Compose
+        run: |
+          docker-compose up -d
+          sleep 30
+          docker-compose ps
+
+      - name: Verify containers are running
+        run: |
+          if docker-compose ps | grep -q "Up"; then
+            echo "✓ All containers are running"
+          else
+            echo "✗ Some containers failed"
+            docker-compose logs
+            exit 1
+          fi
+
+      - name: Run application tests
+        run: |
+          echo "Testing application and database connectivity..."
+          curl -f http://localhost:${{ secrets.APP_PORT }}/api/items || exit 1
+          echo "✓ Application and database connectivity OK"
+
+      - name: Test data consistency
+        run: |
+          DB_COUNT=$(docker-compose exec -T db psql -U ${{ secrets.DB_USER }} -d ${{ secrets.DB_NAME }} -t -c "SELECT COUNT(*) FROM items;" | tr -d ' ' || echo "0")
+          WEB_COUNT=$(curl -s http://localhost:${{ secrets.APP_PORT }}/api/items | grep -o '"id"' | wc -l | tr -d ' ')
+          echo "Database count: $DB_COUNT"
+          echo "Web API count: $WEB_COUNT"
+          if [ "$DB_COUNT" = "$WEB_COUNT" ]; then
+            echo "✓ Data consistency test passed"
+          else
+            echo "✗ Data consistency test failed"
+            exit 1
+          fi
+
+      - name: Save docker logs
+        if: always()
+        run: docker-compose logs > docker-compose.log
+
+      - name: Mask .env
+        if: always()
+        run: sed 's/=.*/=***/' .env > .env.masked 2>/dev/null || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-artifacts-${{ github.run_id }}
+          path: |
+            docker-compose.log
+            .env.masked
+          retention-days: 7
