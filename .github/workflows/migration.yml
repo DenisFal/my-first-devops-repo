@@ -70,6 +70,8 @@ jobs:
         run: touch $HOME/.mattermost_migration_completed
 
       - name: Deploy Upgraded Stack
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/amd64
         run: |
           echo "Launching Upgraded Mattermost Stack..."
           docker compose -f $COMPOSE_FILE --env-file .env up -d --remove-orphans
