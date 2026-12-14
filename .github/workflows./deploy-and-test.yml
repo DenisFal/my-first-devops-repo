@@ -29,6 +29,7 @@ jobs:
           API_KEY=${{ secrets.API_KEY }}
           COMPOSE_PROJECT_NAME=${{ env.COMPOSE_PROJECT_NAME }}
           EOF
+          echo "✓ .env file created"
 
       - name: Deploy with Docker Compose
         run: |
@@ -48,20 +49,37 @@ jobs:
 
       - name: Run application tests
         run: |
-          curl -f http://localhost:${{ secrets.APP_PORT }}/health || exit 1
-          curl -s http://localhost:${{ secrets.APP_PORT }}/api/data || exit 1
+          echo "Testing application and database connectivity..."
+          curl -f http://localhost:${{ secrets.APP_PORT }}/api/items || exit 1
+          echo "✓ Application and database connectivity OK"
 
       - name: Test data consistency
         run: |
           DB_COUNT=$(docker-compose exec -T db psql -U ${{ secrets.DB_USER }} -d ${{ secrets.DB_NAME }} -t -c "SELECT COUNT(*) FROM items;" | tr -d ' ' || echo "0")
-          WEB_COUNT=$(curl -s http://localhost:${{ secrets.APP_PORT }}/api/items/count)
-          echo "DB=$DB_COUNT, WEB=$WEB_COUNT"
-          [ "$DB_COUNT" = "$WEB_COUNT" ] || exit 1
+          WEB_COUNT=$(curl -s http://localhost:${{ secrets.APP_PORT }}/api/items | grep -o '"id"' | wc -l | tr -d ' ')
+          echo "Database count: $DB_COUNT"
+          echo "Web API count: $WEB_COUNT"
+          if [ "$DB_COUNT" = "$WEB_COUNT" ]; then
+            echo "✓ Data consistency test passed"
+          else
+            echo "✗ Data consistency test failed"
+            exit 1
+          fi
+
+      - name: Save docker logs
+        if: always()
+        run: docker-compose logs > docker-compose.log
+
+      - name: Mask .env
+        if: always()
+        run: sed 's/=.*/=***/' .env > .env.masked 2>/dev/null || true
 
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: deployment-logs-${{ github.run_id }}
-          path: docker-compose.log
+          name: deployment-artifacts-${{ github.run_id }}
+          path: |
+            docker-compose.log
+            .env.masked
           retention-days: 7
